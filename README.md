@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" width="220" alt="蒂亚拉小助手">
+</p>
+
 Frok来自Honkai2Automation，感谢作者的无私奉献
 https://github.com/lolineet/Honkai2Automation
 
