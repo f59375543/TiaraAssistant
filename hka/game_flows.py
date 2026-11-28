@@ -1000,7 +1000,10 @@ class GameFlows:
             home = find_image(frame, Path(__file__).parent / "assets", {
                 "image": "home_active.png", "region": [0.47, 0, 0.56, 0.15], "threshold": 0.94})
             if home and home_retries < 3:
-                battle = find_text(self._read_region(screenshot, (900, 0, 1020, 135), 0.75), "战斗")
+                # The unselected tab is small grey text. At the default detection scale it is
+                # only found on the full frame, so take it from there, as the spring guide does.
+                nav = [h for h in hits if 900 <= h.x + h.width // 2 <= 1020 and 70 <= h.y < 135]
+                battle = next((h for h in nav if h.text.strip() == "战斗"), None)
                 if battle:
                     home_retries += 1
                     self.log(f"仍停留首页，重新进入战斗页面（{home_retries}/3）")

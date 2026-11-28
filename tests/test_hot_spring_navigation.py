@@ -85,3 +85,12 @@ class HotSpringNavigationTests(unittest.TestCase):
         with self.assertRaises(NavigationError):
             flow._battle_picker()
         self.assertEqual([c.args[0] for c in flow._tap.call_args_list], [955, 1344, 77, 959])
+
+    def test_home_retry_reads_the_battle_tab_from_the_whole_frame(self):
+        # The unselected tab is small grey text that the default detection scale only finds on
+        # the full frame: the retry must not depend on a second, region-only read.
+        home = screen(("home_active.png", (815, 40)))
+        flow = self.flow([home, b"picker"], [self.game_map, self.picker])
+        flow._battle_picker()
+        self.assertEqual(flow._tap.call_args_list, [call(955, 70, 1.5), call(959, 96, 1.5)])
+        self.assertEqual(flow._read_region.call_count, 1, "only the left-hand tabs fallback read")
