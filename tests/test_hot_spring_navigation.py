@@ -8,6 +8,7 @@ from PIL import Image, ImageEnhance
 from hka.game_flows import GameFlows
 from hka.ocr import TextHit
 from hka.runner import NavigationError
+from hka.vision import ImageFrame
 
 
 def hit(text, x, y):
@@ -37,7 +38,7 @@ class HotSpringNavigationTests(unittest.TestCase):
         flow = GameFlows(Mock())
         flow._home = Mock()
         flow._tap = Mock()
-        flow._screen = Mock(side_effect=frames)
+        flow._screen = Mock(side_effect=[ImageFrame(frame) for frame in frames])
         flow._hits = Mock(side_effect=text)
         flow._read_region = Mock(return_value=[])
         return flow

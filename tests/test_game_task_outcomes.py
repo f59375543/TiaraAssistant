@@ -7,6 +7,7 @@ from PIL import Image
 from hka.game_flows import GameFlows
 from hka.ocr import TextHit
 from hka.runner import SkipTask
+from hka.vision import ImageFrame
 
 
 def hit(text, x, y):
@@ -156,7 +157,7 @@ class TaskOutcomeTests(unittest.TestCase):
     def test_popup_results_report_actual_count(self):
         png = io.BytesIO()
         Image.new("L", (1600, 900)).save(png, "PNG")
-        self.flow._screen = Mock(return_value=png.getvalue())
+        self.flow._screen = Mock(return_value=ImageFrame(png.getvalue()))
         for closed in (0, 2, 7):
             with self.subTest(closed=closed):
                 cards = [(f"卡片{n % 2}", 1300, 120) for n in range(closed)]

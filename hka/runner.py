@@ -13,15 +13,15 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from .adb import AdbDevice, AdbInputDenied, AdbTransportError
+from . import ocr, timings
 from .cancellation import Cancelled
 from .config import execution_day, schedule_matches, task_frequency
-from .notify import send_notifications
 from .inventory import EquipmentFull
-from .vision import find_image, template_path, VisionError
+from .vision import ImageFrame, find_image, template_path, VisionError
 
 
 class SkipTask(Exception):
-    def __init__(self, message: str = "", *, decision_frame: bytes | None = None):
+    def __init__(self, message: str = "", *, decision_frame: bytes | ImageFrame | None = None):
         super().__init__(message)
         self.decision_frame = decision_frame
 
@@ -84,7 +84,7 @@ class TaskRunner:
         self.today = execution_day(config.get("runtime", {}), datetime.now())
         self._screen_size: tuple[int, int] | None = None
         self._task_details: dict[str, Any] = {}
-        self.last_decision_frame: bytes | None = None
+        self.last_decision_frame: bytes | ImageFrame | None = None
         self._action_day: date | None = None
         self._action_task: str | None = None
 
@@ -194,15 +194,7 @@ class TaskRunner:
             if result["status"] == "nothing_to_do":
                 return result
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            report_path = self.run_dir / f"run_{stamp}_{uuid4().hex[:12]}.json"
-            _write_report(report_path, result)
-        if result["status"] != "cancelled":
-            self._notify(result)
-            if result["notification_errors"]:
-                try:
-                    _write_report(report_path, result)
-                except OSError as exc:
-                    self.log(f"通知结果写入失败：{exc}")
+            _write_report(self.run_dir / f"run_{stamp}_{uuid4().hex[:12]}.json", result)
         return result
 
     def _run(self, *, task_ids: set[str] | None, force: bool) -> dict[str, Any]:
@@ -213,7 +205,7 @@ class TaskRunner:
         excluded = [item for item in preview if item["status"] != "pending"]
         result: dict[str, Any] = {"started_at": datetime.now().isoformat(timespec="seconds"), "tasks": [],
                                   "mode": "selected" if task_ids else "daily", "force": force,
-                                  "not_run": excluded, "notification_errors": []}
+                                  "not_run": excluded}
         self.log("运行模式：指定任务测试" if task_ids and force else
                  "运行模式：指定任务" if task_ids else "运行模式：每日流程")
         if task_ids:
@@ -230,6 +222,8 @@ class TaskRunner:
             result["status"] = "nothing_to_do"
             result["finished_at"] = datetime.now().isoformat(timespec="seconds")
             return result
+        ocr.set_legacy_upscale(self.config.get("runtime", {}).get("ocr_legacy_upscale", False))
+        timings.reset()
         self.run_dir.mkdir(parents=True, exist_ok=True)
         started = False
         try:
@@ -370,6 +364,11 @@ class TaskRunner:
                 except Exception as exc:
                     result["cleanup_error"] = str(exc)
                     self.log(f"关闭模拟器失败：{exc}")
+        result["timing"] = timings.snapshot()
+        if result["tasks"]:
+            timing = result["timing"]
+            self.log(f"观察用时：截图 {timing['screenshot_calls']} 次 {timing['screenshot_seconds']:.1f} 秒；"
+                     f"OCR {timing['ocr_calls']} 次 {timing['ocr_seconds']:.1f} 秒")
         result["finished_at"] = datetime.now().isoformat(timespec="seconds")
         failed = bool(result.get("setup_error") or result.get("cleanup_error")) or any(item["status"] == "failed" for item in result["tasks"])
         result["status"] = "cancelled" if result.get("cancelled") else ("failed" if failed else "success")
@@ -382,23 +381,6 @@ class TaskRunner:
         if result.get("cancelled"):
             self.log("任务已停止")
         return result
-
-    def _notify(self, result: dict[str, Any]) -> None:
-        failed = result["status"] == "failed"
-        lines = [f"运行时间: {result['started_at']}", f"结果: {result['status']}"]
-        if result.get("setup_error"):
-            lines.append(f"连接错误: {result['setup_error']}")
-        if result.get("cleanup_error"):
-            lines.append(f"关闭模拟器失败: {result['cleanup_error']}")
-        lines += [f"{item['name']}: {item['status']} {item['message']}" for item in result["tasks"]]
-        title = '装备仓库已满，需要处理' if result.get('attention_required') else "崩坏2任务执行" + ("失败" if failed else "完成")
-        try:
-            result["notification_errors"] = send_notifications(self.config, success=not failed, title=title,
-                                                               body="\n".join(lines), cancel=self.cancel)
-        except Exception as exc:
-            result["notification_errors"] = [str(exc)]
-        for error in result["notification_errors"]:
-            self.log(f"通知发送失败: {error}")
 
     def _steps(self, steps: list[dict[str, Any]], *, nested: bool = False) -> None:
         count_progress = not nested and len(steps) > 1
@@ -489,11 +471,13 @@ class TaskRunner:
             self._screen_size = self.device.size()
         return self._screen_size
 
-    def _save_screenshot(self, name: str, frame: bytes | None = None) -> Path:
+    def _save_screenshot(self, name: str, frame: bytes | ImageFrame | None = None) -> Path:
         safe = "".join(c for c in name if c.isalnum() or c in "_-") or "capture"
         path = self.run_dir / f"{datetime.now():%Y%m%d_%H%M%S_%f}_{uuid4().hex[:8]}_{safe}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(self.device.screen() if frame is None else frame)
+        if frame is None:
+            frame = self.device.screen()
+        path.write_bytes(frame.png if isinstance(frame, ImageFrame) else frame)
         self.log(f"截图已保存: {path}")
         return path
 

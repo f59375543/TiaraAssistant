@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{target:%Y-%m-%d %H:%M} 定时任务失败：{exc}", file=sys.stderr, flush=True)
         if args.command == "serve":
             from .web import serve as web_serve
-            web_serve(path, args.port)
+            web_serve(path, args.port, warm_ocr=True)
             return 0
     except (ConfigError, OSError, RuntimeError) as exc:
         print(f"错误: {exc}", file=sys.stderr)

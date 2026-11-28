@@ -20,7 +20,6 @@ class TaskFrequencyTests(unittest.TestCase):
         self.path = Path(temporary.name) / "config.json"
         self.cfg = copy.deepcopy(DEFAULT_CONFIG)
         self.cfg["runtime"]["daily_reset_at"] = "04:00"
-        self.cfg["notifications"] = {"on_success": False, "on_error": False}
         self.cfg["tasks"] = [
             {"id": "daily", "name": "日", "enabled": True, "steps": [], "frequency": "once_per_day"},
             {"id": "repeatable", "name": "常", "enabled": True, "steps": [], "frequency": "every_run"},
@@ -68,6 +67,12 @@ class TaskFrequencyTests(unittest.TestCase):
         self.cfg["tasks"][0]["frequency"] = "invalid"
         with self.assertRaises(ConfigError):
             save_config(self.path, self.cfg)
+
+    def test_run_selects_the_configured_ocr_scale_before_any_task(self):
+        self.cfg["runtime"]["ocr_legacy_upscale"] = True
+        with patch("hka.ocr.set_legacy_upscale") as select:
+            self.assertEqual(self.runner.run()["status"], "success")
+        select.assert_called_once_with(True)
 
     def test_stock_launch_failure_stops_before_once_per_day_task(self):
         launch = next(task for task in task_presets() if task["id"] == "launch")

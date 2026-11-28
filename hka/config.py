@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .combat import upgrade_combat_controls
-from .defaults import DEFAULT_CONFIG, DEFAULT_LAUNCH_STEPS, LEGACY_POPUP_STEPS
-from .notify import validate_notifications
+from .defaults import (DEFAULT_CONFIG, DEFAULT_LAUNCH_STEPS, LEGACY_LAUNCH_STEPS, LEGACY_POPUP_STEPS,
+                       LOAD_WAIT)
 
 
 class ConfigError(ValueError):
@@ -59,6 +59,12 @@ def normalize_config(data: dict[str, Any], *, migrate_task_list: bool = True,
     validate_config(data)
     runtime = data.setdefault("runtime", {})
     runtime.setdefault("close_tool_after_run", False)
+    runtime.setdefault("ocr_legacy_upscale", False)
+    # Notifications and the in-app scheduler were removed. Older files and
+    # pages may still carry their settings; they are ignored and not saved.
+    for key in ("scheduler_enabled", "daily_at", "retry_attempts", "retry_interval_minutes"):
+        runtime.pop(key, None)
+    data.pop("notifications", None)
     if runtime.get("run_dir") == "runs":
         runtime["run_dir"] = "logs"
     data["guild_daily_migrated"] = True
@@ -67,8 +73,11 @@ def normalize_config(data: dict[str, Any], *, migrate_task_list: bool = True,
             templates = config_dir / runtime.get("template_dir", "templates")
             if not any((templates / name).is_file() for name in ("popup_close.png", "announcement_close.png")):
                 task["steps"] = [{"type": "game_flow", "flow": "dismiss_login_popups"}]
-        if task["id"] == "launch" and task["steps"] == DEFAULT_LAUNCH_STEPS:
+        if task["id"] == "launch" and task["steps"] in (DEFAULT_LAUNCH_STEPS, LEGACY_LAUNCH_STEPS):
             task.setdefault("required", True)
+            if task["steps"] == LEGACY_LAUNCH_STEPS:
+                # enter_game already waits for the home screen.
+                task["steps"] = copy.deepcopy(DEFAULT_LAUNCH_STEPS)
         task["frequency"] = task_frequency(task)
         schedule = task.setdefault("schedule", {"type": "daily"})
         if schedule["type"] in {"every_run", "once_per_day"}:
@@ -135,7 +144,6 @@ def save_config(path: str | Path, data: dict[str, Any]) -> None:
     # A save explicitly replaces the task list, including intentional deletions.
     path = Path(path).resolve()
     normalize_config(data, migrate_task_list=False, config_dir=path.parent)
-    validate_notifications(data.get("notifications", {}))
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -161,7 +169,7 @@ def validate_config(data: Any) -> None:
     runtime = data.get("runtime", {})
     if not isinstance(runtime, dict):
         raise ConfigError("runtime 必须是对象")
-    for flag in ("close_tool_after_run", "stop_on_error", "scheduler_enabled"):
+    for flag in ("close_tool_after_run", "stop_on_error", "ocr_legacy_upscale"):
         if type(runtime.get(flag, False)) is not bool:
             raise ConfigError(f"runtime.{flag} 必须是布尔值")
     for field in ("template_dir", "run_dir"):
@@ -170,17 +178,9 @@ def validate_config(data: Any) -> None:
     image_timeout = runtime.get("image_timeout", 12)
     if not isinstance(image_timeout, (int, float)) or not 0 <= image_timeout <= 300:
         raise ConfigError("runtime.image_timeout 必须在 0 到 300 秒之间")
-    if runtime.get("scheduler_enabled", False):
-        when = runtime.get("daily_at", "")
-        if not isinstance(when, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", when):
-            raise ConfigError("runtime.daily_at 必须是 HH:MM")
     reset = runtime.get("daily_reset_at", "00:00")
     if not isinstance(reset, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", reset):
         raise ConfigError("runtime.daily_reset_at 必须是 HH:MM")
-    for key, default, low, high in (("retry_attempts", 0, 0, 5), ("retry_interval_minutes", 15, 1, 180)):
-        value = runtime.get(key, default)
-        if type(value) is not int or not low <= value <= high:
-            raise ConfigError(f"runtime.{key} 必须在 {low} 到 {high} 之间")
     tasks = data.get("tasks")
     if not isinstance(tasks, list):
         raise ConfigError("tasks 必须是数组")
@@ -277,7 +277,7 @@ def validate_steps(steps: Any, location: str, *, in_repeat: bool = False) -> Non
             if step["flow"] == "quick_battle" and options.get("stage", "使魔的爱") not in ("使魔的爱", "虚轴之庭"):
                 raise ConfigError(f"{where}.options.stage 无效")
             if step["flow"] in {"stamina_farm", "bonus_double_stamina"}:
-                load_wait = options.get("load_wait", 8)
+                load_wait = options.get("load_wait", LOAD_WAIT)
                 if type(load_wait) not in (int, float) or not 0 <= load_wait <= 3600:
                     raise ConfigError(f"{where}.options.load_wait 必须是 0 到 3600 秒之间的数值")
                 max_runs = options.get("max_runs", 20)

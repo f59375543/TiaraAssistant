@@ -30,16 +30,15 @@ function confirmAction(message){
 document.querySelectorAll('[data-tab],[data-go]').forEach(button=>{
   button.onclick=()=>tab(button.dataset.tab||button.dataset.go);
 });
-function loadFields(){const e=config.emulator,r=config.runtime||{},n=config.notifications||{},m=n.email||{};
+function loadFields(){const e=config.emulator,r=config.runtime||{};
   $('close-tool-after-run').checked = r.close_tool_after_run === true;
+  $('ocr-legacy-upscale').checked = r.ocr_legacy_upscale === true;
   $('adb-path').value=e.adb_path;$('serial').value=e.serial;$('emulator-path').value=e.executable||'';$('package').value=e.package;$('emulator-args').value=(e.arguments||[]).join('\n');$('launch-delay').value=e.launch_delay??10;$('stop-emulator').checked=!!e.stop_after_run;$('image-timeout').value=r.image_timeout??12;$('stop-on-error').checked=!!r.stop_on_error;$('daily-reset-at').value=r.daily_reset_at||'00:00';
-  $('notify-success').checked=n.on_success!==false;$('notify-error').checked=n.on_error!==false;$('webhooks').value=(n.webhooks||[]).map(x=>x.url).join('\n');$('email-enabled').checked=!!m.enabled;$('email-provider').value=m.provider||(m.qq_number||!m.host?'qq':'smtp');$('qq-number').value=m.qq_number||'';$('smtp-auth-code').value='';$('smtp-auth-code').placeholder=m.has_authorization_code?'已保存，留空保留':'';$('smtp-host').value=m.host||'';$('smtp-port').value=m.port||465;$('smtp-security').value=m.security||(m.port===465?'ssl':'starttls');$('smtp-user').value=m.username||'';$('smtp-sender').value=m.sender||'';$('smtp-recipient').value=m.recipient||'';$('smtp-env').value=m.password_env||'HKA_SMTP_PASSWORD';updateEmailFields();renderTasks();}
-function updateEmailFields(){const qq=$('email-provider').value==='qq';$('qq-email-fields').hidden=!qq;$('custom-email-fields').hidden=qq;$('smtp-auth-code').closest('label').hidden=!qq}
-$('email-provider').onchange=updateEmailFields;
-function collectFields(){const e=config.emulator,r=config.runtime||(config.runtime={}),n=config.notifications||(config.notifications={}),m=n.email||(n.email={});
+  renderTasks();}
+function collectFields(){const e=config.emulator,r=config.runtime||(config.runtime={});
   r.close_tool_after_run = $('close-tool-after-run').checked;
-  e.adb_path=$('adb-path').value.trim();e.serial=$('serial').value.trim();e.executable=$('emulator-path').value.trim();e.package=$('package').value.trim();e.arguments=$('emulator-args').value.split('\n').map(x=>x.trim()).filter(Boolean);e.launch_delay=Number($('launch-delay').value);e.stop_after_run=$('stop-emulator').checked;r.image_timeout=Number($('image-timeout').value);r.stop_on_error=$('stop-on-error').checked;r.scheduler_enabled=false;r.daily_reset_at=$('daily-reset-at').value;
-  n.on_success=$('notify-success').checked;n.on_error=$('notify-error').checked;n.webhooks=$('webhooks').value.split('\n').map(x=>x.trim()).filter(Boolean).map(url=>(n.webhooks||[]).find(hook=>hook.url===url)||{url,enabled:true});m.enabled=$('email-enabled').checked;m.provider=$('email-provider').value;m.qq_number=$('qq-number').value.trim();m.authorization_code=$('smtp-auth-code').value.trim();m.host=$('smtp-host').value.trim();m.port=Number($('smtp-port').value);m.security=$('smtp-security').value;m.username=$('smtp-user').value.trim();m.sender=$('smtp-sender').value.trim();m.recipient=$('smtp-recipient').value.trim();m.password_env=$('smtp-env').value.trim();}
+  r.ocr_legacy_upscale = $('ocr-legacy-upscale').checked;
+  e.adb_path=$('adb-path').value.trim();e.serial=$('serial').value.trim();e.executable=$('emulator-path').value.trim();e.package=$('package').value.trim();e.arguments=$('emulator-args').value.split('\n').map(x=>x.trim()).filter(Boolean);e.launch_delay=Number($('launch-delay').value);e.stop_after_run=$('stop-emulator').checked;r.image_timeout=Number($('image-timeout').value);r.stop_on_error=$('stop-on-error').checked;r.daily_reset_at=$('daily-reset-at').value;}
 function applyTask(){if(!config.tasks.length)return;const t=config.tasks[selected];let schedule,steps;try{schedule=JSON.parse($('task-schedule').value);steps=JSON.parse($('task-steps').value)}catch(e){throw new Error('任务 JSON 格式错误: '+e.message)}t.id=$('task-id').value.trim();t.name=$('task-name').value.trim();t.kind=$('task-kind').value;t.schedule=schedule;t.steps=steps;renderTasks(false)}
 function renderTasks(fill=true){
   const list=$('task-list');
@@ -240,12 +239,9 @@ function showPlanSummary(){
   $('daily-plan').textContent=dailyPlan.date+' · 已启用 '+enabled+' / '+config.tasks.length+' 项 · 已保存计划待执行 '+pending+' 项';
 }
 async function save(){
-  if($('smtp-auth-code').value.trim()&&typeof config.notifications?.email?.has_authorization_code!=='boolean'){
-    throw new Error('请重新启动助手后再保存 SMTP 授权码');
-  }
   applyTask();
   collectFields();
-  const editable=[$('manage'),$('emulator'),$('notifications'),$('capture')];
+  const editable=[$('manage'),$('emulator'),$('capture')];
   editable.forEach(section=>section.inert=true);
   try{
     await api('config','POST',config);
@@ -292,13 +288,12 @@ function updateControls(){
   $('stop-top').disabled=!online||!running;
   $('reset-today').disabled=!online||running||busy||!current;
   $('save-top').disabled=!online||running||busy||!dirty;
-  $('doctor').disabled=$('test-email').disabled=!online||!config||running||busy;
+  $('doctor').disabled=!online||!config||running||busy;
   $('save-state').textContent=!config?'配置载入中':dirty?'有未保存的更改':'配置已保存';
   $('save-state').classList.toggle('unsaved',dirty);
   if(current)$('plan-date').textContent='任务日 '+dailyPlan.date+(dirty?' · 当前显示已保存计划':'');
   $('doctor').textContent=dirty?'保存并检测连接':'检测连接';
   $('test-task').textContent=dirty?'保存并测试此任务':'仅测试此任务';
-  $('test-email').textContent=dirty?'保存并发送测试邮件':'发送测试邮件';
   $('test-task').disabled=!online||!config||running||busy;
 }
 async function updatePlan(){
@@ -377,11 +372,6 @@ function withAction(action){
     try{await action()}finally{busy=false;updateControls()}
   });
 }
-$('test-email').onclick=withAction(async()=>{
-  if(dirty)await save();
-  await api('test-email','POST',{});
-  toast('测试邮件已发送');
-});
 let screenshotId=null, latestRefresh=0;
 async function refreshScreen(){
   const request=++latestRefresh;
@@ -511,7 +501,7 @@ function markDirty(){
 }
 document.addEventListener('input',event=>{
   const input=event.target;
-  if(input.matches('#emulator input,#emulator textarea,#notifications input,#notifications textarea,#notifications select,#task-id,#task-name,#task-kind,#task-schedule,#task-steps,#flow-options input,#flow-options select'))markDirty();
+  if(input.matches('#emulator input,#emulator textarea,#task-id,#task-name,#task-kind,#task-schedule,#task-steps,#flow-options input,#flow-options select'))markDirty();
 });
 if(location.hash)tab(location.hash.slice(1));
 updateControls();

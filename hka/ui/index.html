@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>蒂亚拉小助手 v2026.11.27</title>
+  <title>蒂亚拉小助手 v2026.11.28</title>
+  <link rel="icon" type="image/png" href="/ui/icon.png">
   <link rel="stylesheet" href="/ui/styles.css">
 </head>
 <body>
 <header class="bar"><div class="bar-inner">
-  <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span><div><b>蒂亚拉小助手</b><small>v2026.11.27</small></div></div>
+  <div class="brand"><img class="brand-mark" src="/ui/icon.png" alt="" aria-hidden="true" width="36" height="36"><div><b>蒂亚拉小助手</b><small>v2026.11.28</small></div></div>
   <nav class="nav" aria-label="主导航">
     <button class="active" data-tab="tasks" aria-current="page">今日任务</button>
     <button data-tab="logs">运行记录</button>
     <button data-tab="manage">任务管理</button><button data-tab="emulator">运行设置</button>
-    <button data-tab="capture">画面与模板</button><button data-tab="notifications">通知设置</button>
+    <button data-tab="capture">画面与模板</button>
   </nav></div></header>
 <div class="workspace"><main>
     <div id="attention-alert" class="attention-alert" role="alert" hidden></div>
@@ -43,7 +44,8 @@
         <label>任务日刷新时间<input id="daily-reset-at" type="time"></label>
         <label>识图超时（秒）<input id="image-timeout" type="number" min="0" max="300"></label>
         <label class="check"><input id="stop-on-error" type="checkbox">失败后停止</label>
-        <label class="check"><input id="close-tool-after-run" type="checkbox">运行结束后关闭工具</label></div></div>
+        <label class="check"><input id="close-tool-after-run" type="checkbox">运行结束后关闭工具</label>
+        <label class="check" title="识别不到文字或任务失败时勾选；速度会变慢"><input id="ocr-legacy-upscale" type="checkbox">OCR 兼容模式</label></div></div>
       <div class="card"><h2>ADB 与模拟器</h2><div class="grid2">
         <label>ADB 程序路径<input id="adb-path" placeholder="builtin（内置）或 adb.exe 完整路径"></label><label>设备地址 / 序列号<input id="serial" placeholder="auto（自动）或实际设备地址"></label>
         <label>模拟器程序路径（可选）<input id="emulator-path" placeholder="例如 C:\...\dnplayer.exe"></label><label>游戏包名<input id="package" placeholder="com.miHoYo.HSoDv2Original"></label>
@@ -66,12 +68,6 @@
     <section class="section" id="capture">
       <div class="heading"><h1>画面与模板</h1></div>
       <div class="card"><h2>截图与模板</h2><p class="hint">“裁剪模板”模式下拖动框选按钮，保存 PNG；“手动点击”模式下点画面可操作模拟器。请截取有辨识度的按钮区域，避开动态数字。</p><div class="actions"><button id="refresh-screen" class="primary">获取模拟器截图</button><label class="check"><input type="radio" name="screen-mode" value="crop" checked>裁剪模板</label><label class="check"><input type="radio" name="screen-mode" value="tap">手动点击</label><label class="check"><input id="record-tap" type="checkbox">记录点击到当前任务</label></div><div class="screen-wrap" style="margin-top:14px"><div id="screen-placeholder" class="screen-placeholder">点击“获取模拟器截图”</div><canvas id="screen" hidden></canvas></div><p id="selection-info" class="hint">尚未框选区域</p><div class="actions"><input id="template-name" placeholder="例如 home.png"><button id="save-template">保存模板</button></div><div class="rule"></div><h3>已有模板</h3><div id="template-list" class="template-list"></div></div>
-    </section>
-    <section class="section" id="notifications">
-      <div class="heading"><h1>通知设置</h1></div>
-      <div class="card"><h2>发送时机</h2><div class="actions"><label class="check"><input id="notify-success" type="checkbox">任务完成时通知</label><label class="check"><input id="notify-error" type="checkbox">任务失败时通知</label></div></div>
-      <div class="card"><h2>邮件通知</h2><div class="grid2"><label class="check"><input id="email-enabled" type="checkbox">启用邮件通知</label><label>邮箱<select id="email-provider"><option value="qq">QQ 邮箱（发给自己）</option><option value="smtp">其他 SMTP 邮箱</option></select></label></div><div id="qq-email-fields" class="grid2" style="margin-top:14px"><label>QQ 号<input id="qq-number" inputmode="numeric" autocomplete="off"></label><label>SMTP 授权码<input id="smtp-auth-code" type="password" autocomplete="new-password"></label></div><div id="custom-email-fields" class="grid2" style="margin-top:14px" hidden><label>SMTP 主机<input id="smtp-host"></label><label>端口<input id="smtp-port" type="number"></label><label>登录用户名<input id="smtp-user"></label><label>发件地址<input id="smtp-sender"></label><label>收件地址<input id="smtp-recipient"></label><label>密码环境变量名<input id="smtp-env"></label><label>安全连接<select id="smtp-security"><option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option></select></label></div><div class="actions" style="margin-top:16px"><button id="test-email">发送测试邮件</button></div></div>
-      <div class="card"><h2>HTTP Webhook</h2><p class="hint">发送 JSON：title、content、success。每行一个 URL。</p><label>Webhook 地址<textarea id="webhooks" rows="4" placeholder="https://..." spellcheck="false"></textarea></label></div>
     </section>
     <section class="section" id="logs">
       <div class="heading"><h1>运行记录</h1></div>

@@ -45,37 +45,17 @@ class RunReportingTests(unittest.TestCase):
         self.assertEqual([i["status"] for i in result["not_run"]], ["not_started"] * 3)
         self.runner.device.connect.assert_not_called()
 
-    def test_notification_sees_durable_report_and_no_execution_lock(self):
-        def deliver(*_args, **_kwargs):
-            self.assertEqual(load_latest_report(self.runner.run_dir)["status"], "success")
-            with self.runner.exclusive_run():
-                return ["timeout"]
-
-        with patch("hka.runner.send_notifications", side_effect=deliver):
-            result = self.runner.run()
-        self.assertEqual(result["notification_errors"], ["timeout"])
-        self.assertEqual(load_latest_report(self.runner.run_dir), result)
+    def test_report_is_durable_and_the_execution_lock_is_released(self):
+        result = self.runner.run()
+        stored = load_latest_report(self.runner.run_dir)
+        self.assertEqual(stored, result)
+        self.assertEqual(stored["timing"], {"screenshot_calls": 0, "screenshot_seconds": 0.0,
+                                            "ocr_calls": 0, "ocr_seconds": 0.0})
+        with self.runner.exclusive_run():
+            pass
         self.assertEqual(len(list(self.runner.run_dir.glob("run_*.json"))), 1)
         self.assertEqual(self.runner.run()["status"], "nothing_to_do")
-        self.assertEqual(load_latest_report(self.runner.run_dir), result)
-
-    def test_stop_during_delivery_skips_remaining_destinations(self):
-        self.config["notifications"] = {
-            "webhooks": [{"url": "https://first.invalid"}, {"url": "https://second.invalid"}],
-            "email": {"enabled": True},
-        }
-        def stop_during_request(*_args, **_kwargs):
-            self.runner.cancel.set()
-            raise TimeoutError("timeout")
-
-        with (patch("hka.notify.urllib.request.urlopen", side_effect=stop_during_request) as request,
-              patch("hka.notify.send_email") as email):
-            result = self.runner.run()
-        request.assert_called_once()
-        email.assert_not_called()
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(len(result["notification_errors"]), 2)
-        self.assertEqual(load_latest_report(self.runner.run_dir), result)
+        self.assertEqual(load_latest_report(self.runner.run_dir), stored)
 
     def test_read_previous_legacy_report_among_invalid_newer_files(self):
         folder = self.runner.run_dir

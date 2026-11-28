@@ -3,11 +3,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from hka.config import ConfigError, load_config, save_config, validate_config
-from hka.defaults import DEFAULT_CONFIG, LEGACY_POPUP_STEPS
-from hka.notify import send_notifications
+from hka.config import ConfigError, load_config, save_config, task_presets, validate_config
+from hka.defaults import (DEFAULT_CONFIG, DEFAULT_LAUNCH_STEPS, LAUNCH_WAIT, LEGACY_LAUNCH_STEPS,
+                          LEGACY_POPUP_STEPS)
 from hka.web import WebState, config_revision, config_snapshot, save_config_snapshot
 
 
@@ -46,34 +46,46 @@ class ReleaseConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "schedule.type"):
             validate_config(cfg)
 
-    def test_invalid_notification_switches_do_not_send_and_display_disabled(self):
+    def test_removed_settings_are_ignored_and_not_saved(self):
         cfg = copy.deepcopy(DEFAULT_CONFIG)
+        # Values that the removed features used to reject or act on.
         cfg["notifications"] = {"on_success": "false", "email": {"enabled": "false"},
                                 "webhooks": [{"url": "https://example.test/mock"}]}
+        cfg["runtime"].update(scheduler_enabled=True, daily_at="not a time", retry_attempts="9")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps(cfg), encoding="utf-8")
             snapshot = config_snapshot(path)
-            settings = snapshot["notifications"]
-            self.assertIs(settings["on_success"], False)
-            self.assertIs(settings["email"]["enabled"], False)
+            self.assertNotIn("notifications", snapshot)
+            self.assertNotIn("scheduler_enabled", snapshot["runtime"])
+            self.assertNotIn("daily_at", snapshot["runtime"])
             snapshot["tasks"][0]["name"] = "改名测试"
             save_config_snapshot(path, snapshot)
-            saved = load_config(path)["notifications"]
-            self.assertIs(saved["on_success"], False)
-            self.assertIs(saved["email"]["enabled"], False)
-        response = MagicMock()
-        response.__enter__.return_value.status = 200
-        with patch("hka.notify.urllib.request.urlopen", return_value=response) as post, patch(
-                "hka.notify.send_email") as mail:
-            errors = send_notifications(cfg, success=True, title="mock", body="mock")
-            self.assertIn("on_success", errors[0])
-            post.assert_not_called()
-            cfg["notifications"]["on_success"] = True
-            errors = send_notifications(cfg, success=True, title="mock", body="mock")
-            self.assertIn("email.enabled", errors[0])
-            post.assert_called_once()
-            mail.assert_not_called()
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotIn("notifications", saved)
+            self.assertNotIn("notifications", load_config(path))
+            self.assertEqual(saved["tasks"][0]["name"], "改名测试")
+
+    def test_stock_launch_wait_migrates_but_a_custom_wait_is_kept(self):
+        source = copy.deepcopy(DEFAULT_CONFIG)
+        launch = next(t for t in source["tasks"] if t["id"] == "launch")
+        self.assertEqual(launch["steps"], DEFAULT_LAUNCH_STEPS)
+        self.assertEqual(launch["steps"][0]["wait"], LAUNCH_WAIT)
+        self.assertEqual(next(t for t in task_presets() if t["id"] == "launch")["steps"][0]["wait"], LAUNCH_WAIT)
+        launch["steps"] = copy.deepcopy(LEGACY_LAUNCH_STEPS)
+        launch.pop("required")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            def loaded():
+                path.write_text(json.dumps(source), encoding="utf-8")
+                return next(t for t in load_config(path)["tasks"] if t["id"] == "launch")
+            task = loaded()
+            self.assertEqual(task["steps"], DEFAULT_LAUNCH_STEPS)
+            self.assertTrue(task["required"])
+            launch["steps"][0]["wait"] = 10
+            task = loaded()
+            self.assertEqual(task["steps"][0]["wait"], 10)
+            self.assertNotIn("required", task)
 
     def test_legacy_popup_migration_only_without_customizations(self):
         source = copy.deepcopy(DEFAULT_CONFIG)
@@ -104,7 +116,8 @@ class ReleaseConfigTests(unittest.TestCase):
                 validate_config(cfg)
         step["options"]["load_wait"] = 0.5
         validate_config(cfg)
-        for section, key in (("emulator", "stop_after_run"), ("runtime", "stop_on_error")):
+        for section, key in (("emulator", "stop_after_run"), ("runtime", "stop_on_error"),
+                             ("runtime", "ocr_legacy_upscale")):
             candidate = copy.deepcopy(cfg)
             candidate[section][key] = "false"
             with self.assertRaisesRegex(ConfigError, key):
@@ -119,21 +132,3 @@ class ReleaseConfigTests(unittest.TestCase):
             validate_config(cfg)
         cfg["tasks"][0]["steps"] = [{"type": "repeat", "times": 2, "steps": [branch]}]
         validate_config(cfg)
-
-    def test_bad_hook_is_rejected_at_save_and_isolated_at_send(self):
-        cfg = copy.deepcopy(DEFAULT_CONFIG)
-        cfg["notifications"]["webhooks"] = [42, {"url": "https://example.test/hook"}]
-        cfg["notifications"]["email"]["enabled"] = True
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "settings.json"
-            with self.assertRaisesRegex(ValueError, "Webhook 1"):
-                save_config(path, cfg)
-            self.assertFalse(path.exists())
-        reply = MagicMock()
-        reply.__enter__.return_value.status = 200
-        with patch("hka.notify.urllib.request.urlopen", return_value=reply) as post, patch("hka.notify.send_email") as mail:
-            errors = send_notifications(cfg, success=True, title="运行", body="完成")
-        self.assertEqual(len(errors), 1)
-        self.assertIn("Webhook 1", errors[0])
-        post.assert_called_once()
-        mail.assert_called_once()

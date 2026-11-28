@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hka.game_flows import GameFlows, LowBonusStamina
 from hka.ocr import TextHit, map_page
 from hka.runner import SkipTask
+from hka.vision import ImageFrame
 
 
 class Scenario:
@@ -196,7 +197,7 @@ class BonusTest(unittest.TestCase):
         runner = SimpleNamespace(device=Mock(), log=Mock(), sleep=Mock(), cancel=Mock())
         runner.cancel.is_set.return_value = False
         flow = GameFlows(runner)
-        flow._screen = Mock(return_value=b"one frame")
+        flow._screen = Mock(return_value=ImageFrame(b"one frame"))
         flow._tap = Mock()
         home = TextHit("首页", .99, 780, 80, 42, 18)
         def match(frame, directory, options):

@@ -36,9 +36,9 @@ label { display: grid; min-width: 0; gap: 5px; color: var(--muted); font-size: 1
 .bar { grid-row: 1 / -1; background: #152f29; color: #ecf4ef; overflow: auto; }
 .bar-inner { padding: 28px 12px; }
 .brand { display: flex; align-items: center; gap: 10px; margin: 0 5px 36px; }
-.brand b { font-size: 17px; }
+.brand b { font-size: 17px; white-space: nowrap; }
 .brand small { display: block; margin-top: 2px; font-size: 11px; letter-spacing: .07em; color: #aec2b8; }
-.brand-mark { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border: 1px solid #68887a; border-radius: 11px; background: #23483c; color: #d3efa7; font-size: 24px; }
+.brand-mark { flex: 0 0 36px; width: 36px; height: 36px; object-fit: contain; display: block; }
 .nav { display: grid; gap: 4px; }
 .nav button { border: 0; background: transparent; text-align: left; color: #cad7cf; padding: 10px 14px; }
 .nav button:nth-child(3) { margin-top: 17px; }
@@ -138,7 +138,7 @@ dialog .actions { margin-top: 14px; }
   .bar { grid-row: 1; }
   .bar-inner { padding: 8px 12px; }
   .brand { margin: 0 0 5px; }
-  .brand-mark { flex-basis: 25px; height: 25px; border-radius: 7px; font-size: 17px; }
+  .brand-mark { flex-basis: 25px; width: 25px; height: 25px; }
   .brand small { display: inline; margin-left: 8px; }
   .nav { display: flex; overflow-x: auto; }
   .nav button { white-space: nowrap; padding: 5px 9px; font-size: 13px; }

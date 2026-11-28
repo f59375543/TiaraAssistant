@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from hka.defaults import DEFAULT_CONFIG
@@ -99,6 +100,37 @@ class WebUpdateTests(unittest.TestCase):
                 service.join(timeout=5)
                 self.assertFalse(service.is_alive())
         run.assert_called_once_with(task_ids=None, force=False)
+
+    def test_rebound_host_name_cannot_read_or_change_anything(self):
+        reader, writer = os.pipe()
+        ready = queue.Queue()
+        with os.fdopen(reader, "rb") as control, os.fdopen(writer, "wb") as shutdown:
+            service = threading.Thread(target=serve, args=(self.path, 0), kwargs={
+                "ready": ready.put, "open_browser": False, "control": control})
+            service.start()
+            try:
+                address = ready.get(timeout=5)
+                for method, route, body in (("GET", "config", None), ("POST", "stop", b"{}")):
+                    request = Request(address + "api/" + route, data=body, method=method,
+                                      headers={"Host": "rebind.example:80", "Content-Type": "application/json"})
+                    with self.subTest(route=route), self.assertRaises(HTTPError) as rejected:
+                        urlopen(request, timeout=3)
+                    self.assertEqual(rejected.exception.code, 403)
+                    rejected.exception.close()
+                headers = {"Host": f"localhost:{urlsplit(address).port}"}
+                with urlopen(Request(address + "api/status", headers=headers), timeout=3) as response:
+                    status = json.load(response)
+                self.assertEqual(status["logs"], [])  # The refused stop request was not processed.
+                with urlopen(Request(address + "api/config", headers=headers), timeout=3) as response:
+                    self.assertIn("tasks", json.load(response))
+                with urlopen(Request(address + "ui/icon.png", headers=headers), timeout=3) as response:
+                    self.assertEqual(response.headers.get_content_type(), "image/png")
+                    self.assertTrue(response.read().startswith(b"\x89PNG\r\n\x1a\n"))
+            finally:
+                shutdown.write(b"\n")
+                shutdown.flush()
+                service.join(timeout=5)
+                self.assertFalse(service.is_alive())
 
     @patch("hka.web.AdbDevice")
     def test_capture_in_progress_invalidates_waiting_manual_tap(self, factory):

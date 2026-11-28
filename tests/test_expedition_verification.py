@@ -1,10 +1,14 @@
+import io
 import time
 import unittest
 from unittest.mock import Mock
 
+from PIL import Image
+
 from hka.expedition_cards import parse_cards
 from hka.game_flows import GameFlows
 from hka.ocr import TextHit
+from hka.vision import ImageFrame
 
 
 def hit(text, x, y, width):
@@ -120,3 +124,43 @@ class ExpeditionVerificationTests(unittest.TestCase):
                         flow.expeditions({})
                     self.assertEqual(submitted, [target_name])
                     self.assertEqual(flow.runner._task_details["expeditions"]["dispatched"], 0)
+
+
+def plain(color):
+    png = io.BytesIO()
+    Image.new("RGB", (1600, 900), color).save(png, "PNG")
+    return ImageFrame(png.getvalue())
+
+
+class ExpeditionFrameReuseTests(unittest.TestCase):
+    def flow(self, *frames):
+        flow = GameFlows(Mock())
+        flow.runner.cancel.is_set.return_value = False
+        flow.runner._size.return_value = (1600, 900)
+        flow._screen = Mock(side_effect=frames)
+        flow._hits = Mock(return_value=header())
+        flow._swipe = Mock()
+        return flow
+
+    def test_page_read_reuses_the_frame_captured_after_a_scroll(self):
+        red, blue, green = plain("red"), plain("blue"), plain("green")
+        flow = self.flow(red, blue, green)
+        frame, _ = flow._expedition_page()
+        self.assertIs(frame, red)
+        self.assertTrue(flow._scroll_expeditions(red))
+        self.assertEqual(flow._screen.call_count, 2)
+        frame, _ = flow._expedition_page()
+        self.assertIs(frame, blue)
+        self.assertEqual(flow._screen.call_count, 2)
+        frame, _ = flow._expedition_page()
+        self.assertIs(frame, green)
+        self.assertEqual(flow._screen.call_count, 3)
+
+    def test_unchanged_list_is_detected_and_an_input_drops_the_reusable_frame(self):
+        first, same, later = plain("red"), plain("red"), plain("blue")
+        flow = self.flow(same, later)
+        self.assertFalse(flow._scroll_expeditions(first))
+        flow._tap(1, 1)
+        frame, _ = flow._expedition_page()
+        self.assertIs(frame, later)
+        self.assertEqual(flow._screen.call_count, 2)

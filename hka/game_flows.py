@@ -13,6 +13,8 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageStat
 
+from . import timings
+from .defaults import LOAD_WAIT
 from .ocr import TextHit, double_stamina, find_text, integer_after, map_page, read_stamina_hud, read_text, stage_labels, stamina
 from .adb import AdbError, AdbTransportError
 from .runner import NavigationError, SkipTask
@@ -38,6 +40,9 @@ class GameFlows:
         self.log = runner.log
         self.sleep = runner.sleep
         self._navigation_receipt_open = False
+        # The frame a scroll check captured after its swipe. The next page read
+        # reuses it; any other capture or input makes it stale.
+        self._after_scroll: ImageFrame | None = None
 
     def _check_cancel(self) -> None:
         if self.runner.cancel.is_set():
@@ -49,6 +54,7 @@ class GameFlows:
         width, height = self.runner._size()
         self.runner.check_action_day()
         self.runner.last_decision_frame = None
+        self._after_scroll = None
         try:
             self.device.tap(min(width - 1, max(0, round(x * width / 1600))),
                             min(height - 1, max(0, round(y * height / 900))))
@@ -62,6 +68,7 @@ class GameFlows:
         width, height = self.runner._size()
         self.runner.check_action_day()
         self.runner.last_decision_frame = None
+        self._after_scroll = None
         try:
             self.device.swipe(min(width - 1, max(0, round(x1 * width / 1600))),
                               min(height - 1, max(0, round(y1 * height / 900))),
@@ -71,33 +78,38 @@ class GameFlows:
             self.runner.finish_action_day()
         self.sleep(wait)
 
-    def _screen(self, *, recover_transport: bool = True) -> bytes:
+    def _screen(self, *, recover_transport: bool = True) -> ImageFrame:
         self._check_cancel()
         self.runner.last_decision_frame = None
+        started = time.monotonic()
         png = self.device.screen() if recover_transport else self.device.screen(recover_transport=False)
-        self.runner.last_decision_frame = png
+        timings.add("screenshot", time.monotonic() - started)
+        self._after_scroll = None
+        frame = ImageFrame(png)
+        self.runner.last_decision_frame = frame
         with Image.open(io.BytesIO(png)) as screen:
             if abs(screen.width / screen.height - 1600 / 900) > 0.03:
                 raise RuntimeError("游戏流程需要横屏 16:9 画面")
-            if screen.size == (1600, 900):
-                return png
-            output = io.BytesIO()
-            screen.convert("RGB").resize((1600, 900)).save(output, format="PNG", compress_level=1)
-            return output.getvalue()
+            if screen.size != (1600, 900):
+                # Readers crop the decoded pixels. A re-encoded PNG would only
+                # be decoded once more by each of them.
+                frame = ImageFrame(image=screen.convert("RGB").resize((1600, 900)))
+                self.runner.last_decision_frame = frame
+            return frame
 
     def _hits(self, box: tuple[int, int, int, int] = (0, 0, 1600, 900),
               *, score: float = 0.75, recover_transport: bool = True,
-              frame: bytes | None = None) -> list[TextHit]:
+              frame: ImageFrame | None = None) -> list[TextHit]:
         self._check_cancel()
-        png = frame if frame is not None else self._screen(recover_transport=recover_transport)
-        full = read_text(png, min_score=score)
+        source = frame if frame is not None else self._screen(recover_transport=recover_transport)
+        full = read_text(source, min_score=score)
         check_equipment_capacity(full)
         if box == (0, 0, 1600, 900):
             return full
-        return self._read_region(png, box, score)
+        return self._read_region(source, box, score)
 
     @staticmethod
-    def _read_region(frame: bytes, box: tuple[int, int, int, int], score: float) -> list[TextHit]:
+    def _read_region(frame: ImageFrame, box: tuple[int, int, int, int], score: float) -> list[TextHit]:
         left, top, right, bottom = box
         return read_text(frame, (left / 1600, top / 900, right / 1600, bottom / 900), min_score=score)
 
@@ -259,7 +271,7 @@ class GameFlows:
         self._tap(x, y, 1.0)
 
     def _dismiss_navigation_card(self, frame: ImageFrame | None = None) -> bool:
-        card = self._navigation_card(frame or ImageFrame(self._screen()))
+        card = self._navigation_card(frame if frame is not None else self._screen())
         if card is None:
             return False
         self._close_navigation_card(card)
@@ -315,7 +327,7 @@ class GameFlows:
         for _ in range(8):
             screenshot = self._screen()
             hits = self._hits(frame=screenshot)
-            frame = ImageFrame(screenshot)
+            frame = screenshot
             if self._leave_hot_spring_guide(hits, frame):
                 continue
             if self._combat_result_header_visible(hits):
@@ -367,7 +379,7 @@ class GameFlows:
         previous = None
         pending_change = None
         for _ in range(50):
-            frame = ImageFrame(self._screen())
+            frame = self._screen()
             card = self._navigation_card(frame)
             if card is None:
                 absent += 1
@@ -379,8 +391,7 @@ class GameFlows:
                 self.sleep(0.4)
                 continue
             absent = 0
-            with Image.open(io.BytesIO(frame.png)) as image:
-                body = image.crop((430, 240, 1170, 620)).convert("L").resize((32, 18))
+            body = frame.image.crop((430, 240, 1170, 620)).convert("L").resize((32, 18))
             if previous is not None:
                 last_label, last_body = previous
                 if card[0] == last_label:
@@ -438,7 +449,8 @@ class GameFlows:
 
     def enter_game(self, options: dict[str, Any]) -> None:
         entered = False
-        deadline = time.monotonic() + 90
+        # The launch step's short fixed wait is part of this budget.
+        deadline = time.monotonic() + 105
         update_started = False
         while time.monotonic() < deadline:
             hits = self._hits()
@@ -586,13 +598,13 @@ class GameFlows:
                 # The bulletin can follow a claim. Only the subsequent stable
                 # home or reward page confirms the pending login reward.
                 home_frames = 0
-                if not self._dismiss_navigation_card(ImageFrame(screenshot)):
+                if not self._dismiss_navigation_card(screenshot):
                     self.sleep(0.6)
                 continue
             home_tab = any(h.text.strip() == "首页" and 750 <= h.x <= 890 for h in top)
             home_visible = False
             if home_tab and find_text(top, "战斗"):
-                frame = ImageFrame(screenshot)
+                frame = screenshot
                 if self._navigation_card(frame):
                     home_frames = 0
                     self.dismiss_login_popups({})
@@ -944,7 +956,7 @@ class GameFlows:
             # button, so a blind tap there may enter an unrelated activity.
             screenshot = self._screen()
             full = self._hits(frame=screenshot, score=0.6)
-            frame = ImageFrame(screenshot)
+            frame = screenshot
             if self._leave_hot_spring_guide(full, frame):
                 closed_spring_guide = True
                 continue
@@ -1548,7 +1560,7 @@ class GameFlows:
         self._click("选择助战好友", (725, 745, 1090, 865))
         self._tap(530, 325)
         self._click("开战", (820, 765, 1240, 885))
-        self.sleep(float(options.get("load_wait", 8)))
+        self.sleep(float(options.get("load_wait", LOAD_WAIT)))
         self._combat(options)
 
     def bonus_double_stamina(self, options: dict[str, Any]) -> dict[str, Any]:
@@ -1672,14 +1684,13 @@ class GameFlows:
             raise RuntimeError(f"首页任务页面未识别到“{label}”页签")
         self._tap(hit.x + hit.width // 2, hit.y + hit.height // 2)
 
-    def _scroll_expeditions(self, frame: bytes, *, towards_top: bool = False) -> bool:
-        with Image.open(io.BytesIO(frame)) as image:
-            before = image.convert("RGB").crop((1080, 270, 1500, 850))
+    def _scroll_expeditions(self, frame: ImageFrame, *, towards_top: bool = False) -> bool:
+        box = (1080, 270, 1500, 850)
+        before = frame.image.crop(box)
         start, end = (300, 790) if towards_top else (770, 285)
         self._swipe(1210, start, 1210, end)
-        with Image.open(io.BytesIO(self._screen())) as image:
-            after = image.convert("RGB").crop((1080, 270, 1500, 850))
-        return max(ImageStat.Stat(ImageChops.difference(before, after)).mean) >= 2
+        self._after_scroll = self._screen()
+        return max(ImageStat.Stat(ImageChops.difference(before, self._after_scroll.image.crop(box))).mean) >= 2
 
     @staticmethod
     def _expedition_count(hits: list[TextHit]) -> tuple[int, int] | None:
@@ -1692,7 +1703,7 @@ class GameFlows:
                 return current, limit
         return None
 
-    def _dispatch_count(self, frame: bytes, page: list[TextHit]) -> tuple[int, int] | None:
+    def _dispatch_count(self, frame: ImageFrame, page: list[TextHit]) -> tuple[int, int] | None:
         if self._blocking_game_dialog(page):
             return None
         count = self._expedition_count(page)
@@ -1700,8 +1711,11 @@ class GameFlows:
             count = self._expedition_count(self._read_region(frame, (260, 156, 680, 233), 0.75))
         return count
 
-    def _expedition_page(self) -> tuple[bytes, list[TextHit]]:
-        frame = self._screen()
+    def _expedition_page(self) -> tuple[ImageFrame, list[TextHit]]:
+        # A scroll check already captured this list right after its swipe.
+        frame, self._after_scroll = self._after_scroll, None
+        if frame is None:
+            frame = self._screen()
         page = self._hits(frame=frame)
         if self._blocking_game_dialog(page) or (
                 self._expedition_count(page) is None and not find_text(page, "使魔探险将于")):
@@ -1829,7 +1843,7 @@ class GameFlows:
                     # The runner saves the final screen. Keep the preceding evidence
                     # as well when the observed count cannot confirm a dispatch.
                     for label, snapshot in (("list", frame), ("team", team_frame)):
-                        if isinstance(snapshot, bytes):
+                        if isinstance(snapshot, (bytes, ImageFrame)):
                             try:
                                 path = self.runner._save_screenshot("expeditions_" + label, snapshot)
                                 evidence[label + "_screenshot"] = path.name

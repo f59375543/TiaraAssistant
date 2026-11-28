@@ -22,8 +22,6 @@ from .adb import AdbDevice
 from .config import ConfigError, execution_day, load_config, parse_config, save_config, task_presets
 from .runner import TaskRunner, load_latest_report
 from .vision import crop_template, template_path
-from .mail_credentials import protect_secret
-from .notify import email_options, send_email
 
 
 UI_DIR = Path(__file__).parent / "ui"
@@ -31,6 +29,7 @@ UI_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/ui/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/ui/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/ui/icon.png": ("icon.png", "image/png"),
 }
 
 
@@ -57,17 +56,6 @@ def config_revision(path: Path) -> str:
 def config_snapshot(path: Path) -> dict:
     raw = path.read_bytes()
     data = parse_config(raw, path)
-    settings = data.get("notifications", {})
-    if not isinstance(settings, dict) or not isinstance(settings.get("email", {}), dict):
-        raise ConfigError("notifications 和 notifications.email 必须是对象")
-    email = settings.get("email", {})
-    # Clients consume boolean switches. Expose malformed legacy switches as
-    # disabled so an unrelated edit cannot re-enable notifications on save.
-    for section, key in ((settings, "on_success"), (settings, "on_error"), (email, "enabled")):
-        if key in section and type(section[key]) is not bool:
-            section[key] = False
-    email['has_authorization_code'] = bool(email.pop('authorization_code_encrypted', ''))
-    email.pop('authorization_code', None)
     data["_revision"] = hashlib.sha256(raw).hexdigest()
     return data
 
@@ -76,19 +64,6 @@ def save_config_snapshot(path: Path, data: dict) -> str:
     value = copy.deepcopy(data)
     if value.pop("_revision", None) != config_revision(path):
         raise ConfigError("配置已更新，请刷新页面后再保存，避免旧页面覆盖新流程")
-    value.setdefault("runtime", {})["scheduler_enabled"] = False
-    email = value.setdefault('notifications', {}).setdefault('email', {})
-    current = load_config(path).get('notifications', {}).get('email', {})
-    secret = email.pop('authorization_code', '').strip()
-    email.pop('has_authorization_code', None)
-    email.pop('authorization_code_encrypted', None)
-    if secret:
-        email['authorization_code_encrypted'] = protect_secret(secret)
-    elif all(email.get(key, '') == current.get(key, '') for key in ('qq_number', 'username', 'host', 'provider')):
-        if current.get('authorization_code_encrypted'):
-            email['authorization_code_encrypted'] = current['authorization_code_encrypted']
-    if email.get('enabled'):
-        email_options(email)
     save_config(path, value)
     return config_revision(path)
 
@@ -327,7 +302,7 @@ def _wait_for_window_close(control) -> None:
 
 def serve(config_path: Path, port: int = 8765, *, fallback_port: bool = False,
           ready_path: Path | None = None, ready=None, control=None, open_browser=True,
-          request_window_close=None) -> None:
+          request_window_close=None, warm_ocr: bool = False) -> None:
     state = WebState(config_path, request_window_close)
 
     class Handler(BaseHTTPRequestHandler):
@@ -350,8 +325,19 @@ def serve(config_path: Path, port: int = 8765, *, fallback_port: bool = False,
             self.end_headers()
             self.wfile.write(payload)
 
+        def _local_request(self) -> bool:
+            # A rebound DNS name still reaches this loopback port. Only the
+            # exact local authority may read or change anything.
+            port = self.server.server_port
+            if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return True
+            self.close_connection = True  # A refused body is left unread.
+            return False
+
         def do_GET(self) -> None:
             route = urlparse(self.path).path
+            if not self._local_request():
+                return self._json({"error": "请求主机与本地助手不符"}, 403)
             try:
                 if route in UI_FILES:
                     filename, mime = UI_FILES[route]
@@ -390,6 +376,8 @@ def serve(config_path: Path, port: int = 8765, *, fallback_port: bool = False,
 
         def do_POST(self) -> None:
             route = urlparse(self.path).path
+            if not self._local_request():
+                return self._json({"error": "请求主机与本地助手不符"}, 403)
             try:
                 if state.closing.is_set():
                     raise RuntimeError("助手正在关闭")
@@ -412,10 +400,6 @@ def serve(config_path: Path, port: int = 8765, *, fallback_port: bool = False,
                     device.cancel = state.closing
                     device.connect()
                     return self._json({"serial": device.serial, "package": device.package, "installed": device.installed(), "size": device.size()})
-                if route == '/api/test-email':
-                    email = load_config(config_path).get('notifications', {}).get('email', {})
-                    send_email(email, title='蒂亚拉小助手 测试邮件', body='邮件通知配置成功。装备仓库已满或任务失败时，将按通知设置发送提醒。')
-                    return self._json({'ok': True})
                 if route == "/api/reset-today":
                     with state.lock:
                         if state.running:
@@ -474,6 +458,17 @@ def serve(config_path: Path, port: int = 8765, *, fallback_port: bool = False,
                     state.begin_close()
                     server.shutdown()
             threading.Thread(target=watch_window, name="HKA window", daemon=True).start()
+        if warm_ocr:
+            # Loading the OCR models takes seconds; overlap it with the window
+            # instead of charging it to the first task.
+            def warm():
+                try:
+                    from . import ocr
+                    ocr.set_legacy_upscale(load_config(config_path).get("runtime", {}).get("ocr_legacy_upscale", False))
+                    ocr.warm_up()
+                except Exception as exc:  # The first real read reports the same problem.
+                    state.log(f"OCR 预热未完成：{exc}")
+            threading.Thread(target=warm, name="HKA ocr warm-up").start()
         if open_browser and os.getenv("HKA_NO_BROWSER") != "1":
             webbrowser.open(address)
         server.serve_forever(poll_interval=0.1)

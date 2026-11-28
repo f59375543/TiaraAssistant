@@ -15,25 +15,8 @@
     "image_timeout": 12,
     "stop_on_error": false,
     "close_tool_after_run": false,
-    "scheduler_enabled": false,
+    "ocr_legacy_upscale": false,
     "daily_reset_at": "04:00"
-  },
-  "notifications": {
-    "on_success": true,
-    "on_error": true,
-    "webhooks": [],
-    "email": {
-      "enabled": false,
-      "provider": "qq",
-      "qq_number": "",
-      "host": "smtp.qq.com",
-      "port": 465,
-      "security": "ssl",
-      "username": "",
-      "sender": "",
-      "recipient": "",
-      "password_env": "HKA_SMTP_PASSWORD"
-    }
   },
   "tasks": [
     {
@@ -47,7 +30,7 @@
       "steps": [
         {
           "type": "launch_game",
-          "wait": 20
+          "wait": 5
         },
         {
           "type": "game_flow",

@@ -1,4 +1,11 @@
-DEFAULT_LAUNCH_STEPS = [{"type": "launch_game", "wait": 20}, {"type": "game_flow", "flow": "enter_game"}]
+# enter_game polls for the home screen; the fixed wait only covers the moment
+# before the first readable frame.
+LAUNCH_WAIT = 5
+DEFAULT_LAUNCH_STEPS = [{"type": "launch_game", "wait": LAUNCH_WAIT}, {"type": "game_flow", "flow": "enter_game"}]
+# The stock wait until 2026.11.28. Stock steps in existing files match it and migrate.
+LEGACY_LAUNCH_STEPS = [{"type": "launch_game", "wait": 20}, {"type": "game_flow", "flow": "enter_game"}]
+# _combat already waits for the battle HUD; this only precedes that wait.
+LOAD_WAIT = 4
 
 LEGACY_POPUP_STEPS = [
     {"type": "repeat", "times": 6, "steps": [
@@ -20,13 +27,7 @@ DEFAULT_CONFIG = {
         "package": "com.miHoYo.HSoDv2Original",
     },
     "runtime": {"template_dir": "templates", "run_dir": "logs", "image_timeout": 12, "stop_on_error": False,
-                "close_tool_after_run": False, "scheduler_enabled": False, "daily_at": "07:30"},
-    "notifications": {
-        "on_success": True,
-        "on_error": True,
-        "webhooks": [],
-        "email": {"enabled": False, "provider": "qq", "qq_number": "", "host": "smtp.qq.com", "port": 465, "security": "ssl", "username": "", "sender": "", "recipient": "", "password_env": "HKA_SMTP_PASSWORD"},
-    },
+                "close_tool_after_run": False, "ocr_legacy_upscale": False},
     "tasks": [
         {"id": "launch", "frequency": "every_run", "name": "启动崩坏2", "kind": "daily", "enabled": True, "schedule": {"type": "daily"},
          "steps": DEFAULT_LAUNCH_STEPS, "required": True},

@@ -40,7 +40,7 @@ def main():
                       ready_path=ROOT / "logs" / "assistant-url.txt",
                       ready=(lambda address: print(address, file=pipe, flush=True)) if desktop else None,
                       request_window_close=(lambda: print("close-after-run", file=pipe, flush=True)) if desktop else None,
-                      control=sys.stdin if desktop else None, open_browser=False)
+                      control=sys.stdin if desktop else None, open_browser=False, warm_ocr=True)
             except Exception:
                 traceback.print_exc(file=log)
                 raise

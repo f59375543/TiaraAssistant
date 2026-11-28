@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any
@@ -22,22 +21,43 @@ def template_path(template_dir: Path, name: str) -> Path:
     return template_dir / name
 
 
-def _decode_color(png: bytes):
+def _decode_color(source: bytes | Image.Image):
+    """PNG bytes or an already loaded image, as the BGR array OpenCV expects."""
     try:
         import cv2
         import numpy as np
     except ImportError as exc:
         raise VisionError("缺少图像识别依赖，请运行 pip install -e .") from exc
-    return cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR) if png else None
+    if isinstance(source, Image.Image):
+        return cv2.cvtColor(np.asarray(source.convert("RGB")), cv2.COLOR_RGB2BGR)
+    return cv2.imdecode(np.frombuffer(source, dtype=np.uint8), cv2.IMREAD_COLOR) if source else None
 
 
-@dataclass
 class ImageFrame:
-    png: bytes
+    """One screenshot, decoded at most once; its PNG is built only when needed."""
+
+    def __init__(self, png: bytes | None = None, *, image: Image.Image | None = None):
+        self._png = png
+        self._image = image
+
+    @property
+    def image(self) -> Image.Image:
+        if self._image is None:
+            with Image.open(io.BytesIO(self._png)) as source:
+                self._image = source.convert("RGB")
+        return self._image
+
+    @property
+    def png(self) -> bytes:
+        if self._png is None:
+            output = io.BytesIO()
+            self.image.save(output, format="PNG")
+            self._png = output.getvalue()
+        return self._png
 
     @cached_property
     def pixels(self):
-        image = _decode_color(self.png)
+        image = _decode_color(self.image)
         if image is None:
             raise VisionError("无法解码截图")
         return image

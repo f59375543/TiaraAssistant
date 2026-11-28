@@ -29,6 +29,21 @@ class UnicodeTemplateTests(unittest.TestCase):
                 self.assertEqual(find_image(frame, directory, step)[:2], (8, 8))
                 self.assertEqual(decode.call_count, 3)
 
+    def test_frame_from_a_loaded_image_matches_the_png_path(self):
+        image = Image.new("RGB", (64, 40), "red")
+        ImageDraw.Draw(image).rectangle((5, 5, 30, 30), fill="blue")
+        png = io.BytesIO()
+        image.save(png, format="PNG")
+        with patch("hka.vision._decode_color", wraps=vision._decode_color) as decode:
+            from_png, from_image = ImageFrame(png.getvalue()), ImageFrame(image=image.copy())
+            self.assertTrue((from_png.pixels == from_image.pixels).all())
+            self.assertIs(from_png.image, from_png.image)
+            self.assertIs(from_image.pixels, from_image.pixels)
+            self.assertEqual(decode.call_count, 2)
+        with Image.open(io.BytesIO(from_image.png)) as stored:
+            self.assertEqual(stored.convert("RGB").tobytes(), image.tobytes())
+        self.assertEqual(from_png.png, png.getvalue())
+
     def test_existing_solid_color_template_cannot_match_unrelated_screen(self):
         png = io.BytesIO()
         Image.new("RGB", (80, 60), "blue").save(png, format="PNG")
