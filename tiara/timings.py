@@ -1,6 +1,5 @@
-"""Where a run spends its observation time. Best effort: it never breaks a run."""
+"""一轮运行在观察（截图、文字识别）上花了多少次、多少秒。只是记录，永远不影响运行。"""
 import threading
-
 
 _lock = threading.Lock()
 _counts = {"screenshot": 0, "ocr": 0}
@@ -22,5 +21,5 @@ def reset() -> None:
 
 def snapshot() -> dict[str, float]:
     with _lock:
-        return ({f"{kind}_calls": _counts[kind] for kind in _counts} |
-                {f"{kind}_seconds": round(_seconds[kind], 3) for kind in _seconds})
+        return ({f"{kind}_calls": _counts[kind] for kind in _counts}
+                | {f"{kind}_seconds": round(_seconds[kind], 3) for kind in _seconds})
