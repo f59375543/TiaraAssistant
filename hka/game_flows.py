@@ -25,6 +25,8 @@ from .expedition_cards import ExpeditionCard, freshly_running, parse_cards, sele
 
 
 _REWARD_RECEIPT_BACKDROP = (1450, 740)
+# Button labels whose leading 一 (a thin stroke) the OCR may drop in a region read.
+_MISREAD_LABELS = {"一键派遣": ("键派遣",)}
 
 
 class LowBonusStamina(SkipTask):
@@ -120,7 +122,12 @@ class GameFlows:
                *, missing: str = "fail") -> bool:
         hit = None
         for _ in range(4):
-            hit = self._text(needle, box)
+            hits = self._hits(box)
+            hit = find_text(hits, needle)
+            if hit is None:
+                # The OCR may drop the leading 一 of a label; its other reading is taken from the same read.
+                hit = next((found for alias in _MISREAD_LABELS.get(needle, ())
+                            if (found := find_text(hits, alias)) is not None), None)
             if hit is not None:
                 break
             self.sleep(0.6)
