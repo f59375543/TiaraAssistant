@@ -34,6 +34,10 @@ class NavigationError(RuntimeError):
     """导航失败；之后的界面操作需要先恢复。"""
 
 
+class DayChanged(NavigationError):
+    """任务日已刷新：后面的任务要按新的一天重新查看计划，不尝试恢复导航。"""
+
+
 class EquipmentFull(RuntimeError):
     def __init__(self):
         super().__init__("装备仓库已满，请整理装备后重新运行")
@@ -235,13 +239,14 @@ class Runner:
             self._screen_size = self.device.size()
             self.log(f"已连接 {self.device.serial}，画面 {self._screen_size[0]}×{self._screen_size[1]}")
             navigation_lost = False
+            block_reason = "导航未恢复，后续界面任务保留待办"
             for index, task in enumerate(tasks):
                 self._check_cancel()
                 if navigation_lost and not _independent(task["steps"]):
                     result["not_run"].append({"id": task["id"], "name": task["name"], "status": "stopped_after_error",
-                                              "reason": "导航未恢复，后续界面任务保留待办"})
+                                              "reason": block_reason})
                     continue
-                row, navigation_blocked = self._run_task(task, force, result)
+                row, blocker = self._run_task(task, force, result)
                 if row is None:
                     continue
                 result["tasks"].append(row)
@@ -256,9 +261,14 @@ class Runner:
                                               "status": "stopped_after_error", "reason": reason}
                                              for later in tasks[index + 1:])
                     break
-                if navigation_blocked:
-                    navigation_lost = True
-                    self.log("后续界面任务保留待办，独立诊断步骤可继续")
+                if blocker is not None:
+                    # 导航失败后先试一次回首页（任务日刷新、模拟器拒绝输入除外）：确认回到首页才继续后面的界面任务。
+                    navigation_lost = not (isinstance(blocker, NavigationError) and not isinstance(blocker, DayChanged)
+                                           and any(not _independent(later["steps"]) for later in tasks[index + 1:])
+                                           and self._recover_navigation(result))
+                    if navigation_lost:
+                        block_reason = result["attention_required"]["message"] if result.get("attention_required") else block_reason
+                        self.log("后续界面任务保留待办，独立诊断步骤可继续")
                 elif status == "failed" and index + 1 < len(tasks):
                     self.log("当前任务失败，继续后续任务")
         except Cancelled:
@@ -291,11 +301,11 @@ class Runner:
             self.log("任务已停止")
         return result
 
-    def _run_task(self, task: dict, force: bool, result: dict) -> tuple[dict | None, bool]:
-        """执行一个任务。返回 (报告行, 导航是否已失效)；任务没轮到执行时报告行为 None 并记入未执行。"""
-        def skipped(status: str, reason: str) -> tuple[dict | None, bool]:
+    def _run_task(self, task: dict, force: bool, result: dict) -> tuple[dict | None, Exception | None]:
+        """执行一个任务。返回 (报告行, 让导航失效的异常)；任务没轮到执行时报告行为 None 并记入未执行。"""
+        def skipped(status: str, reason: str) -> tuple[dict | None, Exception | None]:
             result["not_run"].append({"id": task["id"], "name": task["name"], "status": status, "reason": reason})
-            return None, False
+            return None, None
 
         self.details, self.last_decision_frame = {}, None
         self._action_day = self._action_task = None
@@ -309,7 +319,7 @@ class Runner:
                 return skipped("attempted", "今天已执行，自动跳过")
             self._action_day, self._action_task = task_day, task["id"]
         evidence: dict = {}
-        skip_frame, navigation_blocked = None, False
+        skip_frame, blocker = None, None
         try:
             self.log(f"开始: {task['name']}")
             self._steps(task["steps"])
@@ -327,7 +337,7 @@ class Runner:
             self.log("需要处理：" + message)
         except Exception as exc:
             status, message = "failed", str(exc)
-            navigation_blocked = isinstance(exc, (NavigationError, AdbInputDenied))
+            blocker = exc if isinstance(exc, (NavigationError, AdbInputDenied)) else None
         self._action_day = self._action_task = None
         if status == "failed" or skip_frame is not None:
             try:
@@ -346,7 +356,25 @@ class Runner:
                "duration_seconds": round(time.monotonic() - started_clock, 3), **evidence}
         if self.details:
             row["details"] = dict(self.details)
-        return row, navigation_blocked
+        return row, blocker
+
+    def _recover_navigation(self, result: dict) -> bool:
+        """导航失败后试一次回首页；确认首页已激活才算恢复，后面的界面任务才能继续。"""
+        from .flows import Game
+        self.log("导航失败，尝试回到首页")
+        try:
+            Game(self)._home()
+        except Cancelled:
+            raise
+        except EquipmentFull as exc:
+            result["attention_required"] = {"code": "equipment_full", "message": str(exc)}
+            self.log("需要处理：" + str(exc))
+            return False
+        except Exception as exc:
+            self.log(f"未能回到首页：{exc}")
+            return False
+        self.log("已确认回到首页，继续后续任务")
+        return True
 
     def _check_cancel(self) -> None:
         if self.cancel.is_set():
@@ -367,7 +395,7 @@ class Runner:
     def check_action_day(self) -> None:
         self._check_cancel()
         if self._action_day and self._action_day != self.today:
-            raise NavigationError("任务日已刷新，已停止继续输入，请重新查看任务计划")
+            raise DayChanged("任务日已刷新，已停止继续输入，请重新查看任务计划")
         self.last_decision_frame = None
 
     def _finish_action_day(self) -> None:
@@ -377,7 +405,7 @@ class Runner:
         if finished != self._action_day:
             self._claim_attempt(self._action_task, finished)
             self.details["day_change"] = {"started_day": str(self._action_day), "finished_day": str(finished)}
-            raise NavigationError("输入提交期间任务日已刷新，已保留当日尝试记录以避免重复提交")
+            raise DayChanged("输入提交期间任务日已刷新，已保留当日尝试记录以避免重复提交")
 
     def _input(self, action, *args) -> None:
         self.check_action_day()

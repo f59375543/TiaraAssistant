@@ -528,8 +528,9 @@ class Game:
             if self._dismiss_notice(hits) or self._dismiss_card(frame) or self._leave_maze(hits, frame):
                 continue
             reset = None
+            # 带剩余时间标签的活动页（如崩坏之塔）把重置按钮挤向左下，城堡约在 x 1208–1267、y 211–256；区域要同时盖住两种位置。
             for image in ("battle_reset.png", "battle_reset_compact.png"):
-                reset = self._asset(frame, image, (0.8, 0.16, 1, 0.28))
+                reset = self._asset(frame, image, (0.72, 0.16, 1, 0.3))
                 if reset:
                     break
             # 相关匹配也可能命中深色弹窗后面的白色城堡；中心像素是亮的才能点。
