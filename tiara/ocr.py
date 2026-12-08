@@ -191,8 +191,12 @@ def map_page(source: bytes | Frame, hits: list[Hit] | None = None) -> tuple[int,
 
 # ---- 地图上的橙色关卡编号 ----
 
-def stage_labels(source: bytes | Frame, target: str | None = None) -> list[Hit]:
-    """识别地图中部的橙色关卡标签；给出 target 而第一遍没读到时，再用更严格的颜色范围补读一次。"""
+_STAGE_NAME = re.compile(r"(?:\d+-\d+|BONUS)", re.I)
+
+
+def stage_labels(source: bytes | Frame, target: str | None = None, *, complete: bool = False) -> list[Hit]:
+    """识别地图中部的橙色关卡标签；给出 target 而第一遍没读到时，再用更严格的颜色范围补读一次。
+    complete=True：第一遍连一个关卡名都没读到时，把第二遍读到的全部补上（火焰背景的地图第一遍读不全）。"""
     import cv2
     import numpy as np
     image = _decoded(source)
@@ -213,4 +217,6 @@ def stage_labels(source: bytes | Frame, target: str | None = None) -> list[Hit]:
         # 标签下方的橙色图案会粘进数字。只保留亮色填充再读一遍，补上缺失的编号。
         labels.extend(hit for hit in read_orange((7, 220, 240), (24, 255, 255))
                       if _squash(hit.text).upper() == target.upper())
+    elif complete and not any(_STAGE_NAME.fullmatch(_squash(hit.text)) for hit in labels):
+        labels.extend(read_orange((7, 220, 240), (24, 255, 255)))
     return labels

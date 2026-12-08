@@ -24,6 +24,12 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 FULL = (0, 0, 1600, 900)
 RECEIPT_BACKDROP = (1450, 740)
 TASK_TABS = ("存在感", "每周任务", "使魔探险")
+# 关卡地图的章节过场（地图变暗、正中只显示章节名，关卡图标要等它结束）：最多等这么久；
+# 过了前一个时长还没结束，就点一次地图空白处。
+TITLE_CARD_TAP_AFTER = 10.0
+TITLE_CARD_WAIT = 40.0
+TITLE_CARD_TAP_POINT = (150, 570)
+STAGE_LABEL = re.compile(r"(?:\d+-\d+|BONUS)", re.I)
 
 
 class StaminaTooLow(SkipTask):
@@ -1241,11 +1247,13 @@ class Game:
                         continue
                     if any(same_column(timer) and abs(tag.x - timer.x) < 340 and abs(tag.y - timer.y) < 65 for timer in timers):
                         self.tap(max(300, tag.x - 190), tag.y + 115, 1.0)
-                        for _ in range(6):
+                        attempts, card = 0, {}
+                        while attempts < 6:
                             shot = self._screen()
                             full = self._hits(frame=shot)
                             if self._tabs_visible([h for h in full if h.x < 185 and 175 <= h.y < 490]):
                                 self.sleep(0.6)
+                                attempts += 1
                                 continue
                             if find_text(full, "空想迷域"):
                                 excluded.add(key)
@@ -1253,12 +1261,20 @@ class Game:
                                 self._click("活动", (35, 175, 185, 490))
                                 reopened = True
                                 break
-                            if any(re.fullmatch(r"(?:\d+-\d+|BONUS)", h.text.strip(), re.I) for h in stage_labels(shot)):
+                            if any(re.fullmatch(r"(?:\d+-\d+|BONUS)", h.text.strip(), re.I) for h in stage_labels(shot, complete=True)):
                                 return
+                            if self._title_card(full):
+                                # 进入地图后的章节过场：先只显示章节名，关卡图标要等它结束才出现。
+                                self._hold_title_card(card)
+                                continue
                             self.sleep(0.6)
+                            attempts += 1
                         if reopened:
                             break
+                        # 失败截图取的是最后一个决策帧；回首页以后留下的是首页画面，换回最后一帧地图。
+                        last = self.runner.last_decision_frame
                         self._home()
+                        self.runner.last_decision_frame = last
                         raise RuntimeError("点击活动后未确认日常关卡地图，已返回首页")
                 if reopened:
                     previous = None
@@ -1270,9 +1286,32 @@ class Game:
                     self.swipe(1290, start, 1290, end, 650, 0.8)
         raise SkipTask("未找到难度 B 且仍有剩余时间的活动")
 
+    @staticmethod
+    def _title_card(hits: list[Hit]) -> bool:
+        """关卡地图的章节过场：章节名显示在画面正中，和右上角的章节入口同名。"""
+        corner = {re.sub(r"\s+", "", hit.text) for hit in hits if hit.x >= 1100 and 150 <= hit.y < 240}
+        return any(len(name) >= 2 and name in corner for name in (
+            re.sub(r"\s+", "", hit.text) for hit in hits
+            if 350 <= hit.x + hit.width // 2 <= 1250 and 400 <= hit.y < 620))
+
+    def _hold_title_card(self, state: dict) -> None:
+        """章节过场中的一帧：只等待，不占尝试次数。state 记着这一段过场的开始时刻和是否已经点过。
+        过了 TITLE_CARD_TAP_AFTER 还没结束就点一次地图空白处；等满 TITLE_CARD_WAIT 仍未结束则停下。"""
+        now = time.monotonic()
+        started = state.setdefault("since", now)
+        if now - started >= TITLE_CARD_WAIT:
+            raise RuntimeError("关卡地图的章节过场迟迟不结束，关卡图标没有出现")
+        if now - started >= TITLE_CARD_TAP_AFTER and not state.get("tapped"):
+            state["tapped"] = True
+            self.log("关卡地图的章节过场未结束，点击地图空白处")
+            self.tap(*TITLE_CARD_TAP_POINT)
+        else:
+            self.sleep(1.0)
+
     def _stage(self, name: str) -> None:
         """在关卡地图上打开指定关卡（如 1-1 或 BONUS）的详情。"""
-        for _ in range(6):
+        attempts, card = 0, {}
+        while attempts < 6:
             shot = self._screen()
             hit = next((h for h in stage_labels(shot, name) if re.sub(r"\s+", "", h.text).upper() == name.upper()), None)
             if hit:
@@ -1281,21 +1320,31 @@ class Game:
                 if self._stage_detail_visible(name):
                     return
                 self.sleep(0.8)
+                attempts += 1
+                card.clear()
                 continue
-            page = map_page(shot, self._hits(frame=shot))
+            full = self._hits(frame=shot)
+            # 翻页后的章节过场：地图变暗、只在正中显示章节名，关卡图标要等它结束才出现。
+            # 关卡图标还看得见的页面不当作过场，否则停在别的页时会一直等下去。
+            if self._title_card(full) and not any(
+                    STAGE_LABEL.fullmatch(re.sub(r"\s+", "", h.text)) for h in stage_labels(shot, complete=True)):
+                self._hold_title_card(card)
+                continue
+            page = map_page(shot, full)
             if page:
                 current, total = page
                 number = re.fullmatch(r"(\d+)-\d+", name)
                 target = total if name == "BONUS" else int(number[1]) if number else 1
                 if not 1 <= target <= total:
                     raise RuntimeError(f"关卡 {name} 所在页超出当前地图范围")
-                if current < target:
-                    self.tap(928, 828, 1.2)
-                    continue
-                if current > target:
-                    self.tap(674, 828, 1.2)
+                if current != target:
+                    # 翻页之后可能是一段章节过场，重新计时。
+                    self.tap(928 if current < target else 674, 828, 1.2)
+                    attempts += 1
+                    card.clear()
                     continue
             self.sleep(0.6)
+            attempts += 1
         raise RuntimeError(f"关卡地图未找到 {name}")
 
     @staticmethod
@@ -1401,7 +1450,8 @@ class Game:
         if any(hit.x < 90 and re.fullmatch(r"HP\s*[:：]?\s*\d+\s*/\s*\d+", hit.text.strip(), re.I) for hit in hud):
             return True
         label = any(hit.x < 90 and hit.text.strip().upper() == "HP" for hit in hud)
-        value = any(hit.x >= 80 and re.fullmatch(r"\d+\s*/\s*\d+", hit.text.strip()) for hit in hud)
+        # 斜杠有时读不出来：8858/8858 会读成 885878858。HP 右边的长串数字同样算血量读数。
+        value = any(hit.x >= 80 and re.fullmatch(r"\d+\s*/\s*\d+|\d{6,}", hit.text.strip()) for hit in hud)
         return label and value
 
     @staticmethod
