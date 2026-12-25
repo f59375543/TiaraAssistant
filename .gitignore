@@ -1,21 +1,18 @@
-# 运行时与第三方依赖（可重建，不进版本库）
-/runtime/
-/platform-tools/
-/data/
-/logs/
-/.daily-attempts/
-
-# 用户配置与运行状态
-/config.json
-/state.json
-*.lock
-
-# 构建产物与缓存
 __pycache__/
 *.pyc
 *.pyo
-
-# 系统文件
+logs/
+/data/
+runtime/
+platform-tools/
+assets/*
+!assets/stage_rank_s.png
+templates/
+config.json
+state.json
+.daily-attempts/
+*.lock
+蒂亚拉小助手 NEXT.exe
 Thumbs.db
 .DS_Store
 desktop.ini

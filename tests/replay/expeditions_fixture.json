@@ -1,0 +1,12 @@
+{
+  "kind": "expeditions_cards",
+  "task_id": "expeditions",
+  "task_index": 9,
+  "hits": [
+    {"text": "远征一", "score": 0.95, "x": 400, "y": 300, "width": 100, "height": 24},
+    {"text": "需要时间:01:02:03", "score": 0.95, "x": 1050, "y": 305, "width": 160, "height": 24},
+    {"text": "点击选择使魔", "score": 0.95, "x": 1180, "y": 390, "width": 120, "height": 24},
+    {"text": "远征二", "score": 0.95, "x": 400, "y": 500, "width": 100, "height": 24},
+    {"text": "剩余时间:00:10:00", "score": 0.95, "x": 700, "y": 590, "width": 160, "height": 24}
+  ]
+}
